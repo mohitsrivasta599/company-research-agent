@@ -1,12 +1,13 @@
 
 import sys
 import json
+import time
 from pathlib import Path
 
 import streamlit as st
 
-BASE_DIR = Path(__file__).resolve().parent
-APP_DIR = BASE_DIR / "app"
+APP_DIR = Path(__file__).resolve().parent / "app"
+ROOT_DIR = Path(__file__).resolve().parent
 
 sys.path.insert(0, str(APP_DIR))
 
@@ -15,220 +16,214 @@ from agents.analyzer import ResearchAnalyzer
 from agents.fact_checker import FactChecker
 
 
-OUTPUT_DIR = BASE_DIR / "outputs"
+OUTPUT_DIR = ROOT_DIR / "outputs"
 OUTPUT_DIR.mkdir(exist_ok=True)
 
 st.set_page_config(
     page_title="Company Research Agent",
-    page_icon="🔎",
+    page_icon="🏢",
     layout="wide"
 )
 
-st.title("Company Research & Fact-Checking Agent")
-st.caption(
-    "AI-powered company research with source citations "
-    "and claim-level evidence verification."
-)
+st.title("🏢 Company Research & Fact-Checking Agent")
+st.caption("AI-powered company research with source citations and claim-level verification.")
 
 company_name = st.text_input(
-    "Enter company name",
-    placeholder="e.g. Reliance Industries"
+    "Enter Company Name",
+    placeholder="e.g. Reliance Industries Limited"
 )
 
 run_button = st.button(
-    "Start Company Research",
+    "Start Research",
     type="primary",
-    disabled=not company_name.strip()
+    use_container_width=True
 )
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_research(name):
+    researcher = CompanyResearcher()
+    return researcher.research_company(name)
+
 
 if run_button:
 
-    try:
-        with st.status(
-            "Research process running...",
-            expanded=True
-        ) as status:
+    if not company_name.strip():
+        st.warning("Please enter a company name.")
 
-            st.write("Step 1: Searching company information")
+    else:
 
-            researcher = CompanyResearcher()
-            research_data = researcher.research_company(
-                company_name.strip()
-            )
+        start_time = time.time()
+
+        progress = st.progress(0)
+        status = st.empty()
+
+        try:
+
+            # STEP 1: RESEARCH
+            status.info("Step 1/3: Researching company sources...")
+
+            research_data = cached_research(company_name.strip())
 
             if not research_data:
-                raise ValueError(
-                    "No research sources were successfully retrieved."
-                )
+                st.error("No research sources found.")
+                st.stop()
 
-            with open(
-                OUTPUT_DIR / "research_data.json",
-                "w",
-                encoding="utf-8"
-            ) as file:
-                json.dump(
-                    research_data,
-                    file,
-                    indent=4,
-                    ensure_ascii=False
-                )
+            with open(OUTPUT_DIR / "research_data.json", "w", encoding="utf-8") as f:
+                json.dump(research_data, f, indent=4, ensure_ascii=False)
 
-            st.write(
-                f"Retrieved {len(research_data)} source pages."
-            )
+            progress.progress(40)
 
-            st.write("Step 2: Generating company research report")
+            # STEP 2: REPORT GENERATION
+            status.info("Step 2/3: Generating company research report...")
 
             analyzer = ResearchAnalyzer()
-
             report = analyzer.analyze_research(
-                company_name.strip(),
+                company_name,
                 research_data
             )
 
-            with open(
-                OUTPUT_DIR / "company_report.md",
-                "w",
-                encoding="utf-8"
-            ) as file:
-                file.write(report)
+            progress.progress(70)
 
-            with open(
-                OUTPUT_DIR / "company_report.json",
-                "r",
-                encoding="utf-8"
-            ) as file:
-                report_data = json.load(file)
+            # STEP 3: FACT CHECKING
+            status.info("Step 3/3: Verifying individual claims...")
 
-            source_map = report_data.get("source_map", {})
+            fact_checker = FactChecker()
 
-            st.write("Step 3: Verifying individual factual claims")
+            source_map = {
+                f"COM-{i}": item
+                for i, item in enumerate(research_data, 1)
+            }
 
-            checker = FactChecker()
-
-            results = checker.verify_report(
+            verification_results = fact_checker.verify_report(
                 report,
                 source_map,
                 research_data
             )
 
-            with open(
-                OUTPUT_DIR / "fact_check_results.json",
-                "w",
-                encoding="utf-8"
-            ) as file:
+            with open(OUTPUT_DIR / "company_report.md", "w", encoding="utf-8") as f:
+                f.write(report)
+
+            with open(OUTPUT_DIR / "fact_check_results.json", "w", encoding="utf-8") as f:
                 json.dump(
-                    results,
-                    file,
+                    verification_results,
+                    f,
                     indent=4,
                     ensure_ascii=False
                 )
 
-            status.update(
-                label="Research and verification completed",
-                state="complete",
-                expanded=False
+            progress.progress(100)
+            status.success("Research and fact-checking completed!")
+
+            elapsed = round(time.time() - start_time, 2)
+
+            st.success(f"Completed in {elapsed} seconds.")
+
+            # METRICS
+            st.subheader("Research Summary")
+
+            col1, col2, col3 = st.columns(3)
+
+            col1.metric("Sources Retrieved", len(research_data))
+
+            results = verification_results if isinstance(verification_results, list) else verification_results.get("results", [])
+
+            if isinstance(results, list):
+
+                supported = sum(
+                    1 for item in results
+                    if item.get("final_status") == "SUPPORTED"
+                )
+
+                unsupported = sum(
+                    1 for item in results
+                    if item.get("final_status") == "UNSUPPORTED"
+                )
+
+                contradicted = sum(
+                    1 for item in results
+                    if item.get("final_status") == "CONTRADICTED"
+                )
+
+            else:
+                supported = unsupported = contradicted = 0
+
+            col2.metric("Supported Claims", supported)
+            col3.metric("Execution Time", f"{elapsed}s")
+
+            # REPORT
+            st.divider()
+            st.subheader("Company Research Report")
+            st.markdown(report)
+
+            st.download_button(
+                "Download Research Report",
+                data=report,
+                file_name="company_report.md",
+                mime="text/markdown"
             )
 
-        st.success("Company research completed successfully!")
+            st.download_button(
+                "Download Research JSON",
+                data=json.dumps(research_data, indent=4, ensure_ascii=False),
+                file_name="research_data.json",
+                mime="application/json"
+            )
 
-        supported = sum(
-            x["final_status"] == "SUPPORTED" for x in results
-        )
+            # FACT CHECK RESULTS
+            st.divider()
+            st.subheader("Claim-Level Fact Checking")
 
-        unsupported = sum(
-            x["final_status"] == "UNSUPPORTED" for x in results
-        )
+            st.metric("Unsupported Claims", unsupported)
+            st.metric("Contradicted Claims", contradicted)
 
-        contradicted = sum(
-            x["final_status"] == "CONTRADICTED" for x in results
-        )
+            st.download_button(
+                "Download Fact Check Results",
+                data=json.dumps(
+                    verification_results,
+                    indent=4,
+                    ensure_ascii=False
+                ),
+                file_name="fact_check_results.json",
+                mime="application/json"
+            )
 
-        invalid = sum(
-            x["final_status"] == "INVALID CITATION" for x in results
-        )
+            with st.expander("View Detailed Verification Results"):
 
-        st.subheader("Fact-checking Summary")
+                if isinstance(results, list):
 
-        col1, col2, col3, col4 = st.columns(4)
+                    for i, item in enumerate(results, 1):
 
-        col1.metric("Supported", supported)
-        col2.metric("Unsupported", unsupported)
-        col3.metric("Contradicted", contradicted)
-        col4.metric("Invalid citations", invalid)
+                        st.markdown(f"**Claim {i}**")
 
-        st.subheader("Company Research Report")
-
-        st.markdown(report)
-
-        st.download_button(
-            "Download Markdown Report",
-            data=report,
-            file_name="company_report.md",
-            mime="text/markdown"
-        )
-
-        st.download_button(
-            "Download Research Data (JSON)",
-            data=json.dumps(
-                research_data,
-                indent=4,
-                ensure_ascii=False
-            ),
-            file_name="research_data.json",
-            mime="application/json"
-        )
-
-        st.download_button(
-            "Download Fact Check Results (JSON)",
-            data=json.dumps(
-                results,
-                indent=4,
-                ensure_ascii=False
-            ),
-            file_name="fact_check_results.json",
-            mime="application/json"
-        )
-
-        st.subheader("Claim-level Verification")
-
-        for index, item in enumerate(results, 1):
-
-            with st.expander(
-                f"Claim {index}: {item['final_status']}"
-            ):
-
-                st.write(item["claim"])
-
-                for source in item["source_results"]:
-
-                    st.write("Source ID:", source["source_id"])
-                    st.write("Status:", source["status"])
-                    st.write("Reason:", source["reason"])
-
-                    if source.get("url"):
-                        st.markdown(
-                            f"[Open Source]({source['url']})"
+                        st.write(
+                            item.get("claim", "Claim unavailable")
                         )
 
-                    if source.get("evidence_quote"):
-                        st.info(source["evidence_quote"])
+                        st.write(
+                            "Status:",
+                            item.get("final_status", "Unknown")
+                        )
 
-    except Exception as error:
+                        st.write(
+                            "Reason:",
+                            item.get("reason", "Not available")
+                        )
 
-        st.error(
-            f"Process failed: {error}"
-        )
+                        st.divider()
 
-        st.warning(
-            "Check your API limits, internet connection, "
-            "and terminal logs before retrying."
-        )
+                else:
+                    st.json(verification_results)
 
+        except Exception as e:
+
+            progress.empty()
+            status.error("An error occurred during processing.")
+            st.exception(e)
 
 st.divider()
 
 st.caption(
-    "AI-assisted research tool. Verification results should "
-    "be reviewed against original sources."
+    "AI-generated research should be reviewed against original sources "
+    "before making business decisions."
 )
