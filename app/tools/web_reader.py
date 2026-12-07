@@ -22,7 +22,7 @@ class CompanyWebReader:
 
         # Maintain a gap between requests
         elapsed = time.monotonic() - self.last_request_time
-        wait_time = max(0, 7 - elapsed)
+        wait_time = max(0, 2 - elapsed)
 
         if wait_time > 0:
             print(f"Waiting {wait_time:.1f} seconds...")

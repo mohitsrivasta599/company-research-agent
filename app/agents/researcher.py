@@ -20,8 +20,8 @@ class CompanyResearcher:
         research_data = []
         visited_urls = set()
 
-        max_pages_per_question = 2
-        max_total_pages = 16
+        max_pages_per_question = 1
+        max_total_pages = 8
 
         for question in questions:
 

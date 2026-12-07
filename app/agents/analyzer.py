@@ -45,13 +45,18 @@ class ResearchAnalyzer:
                 if keyword in item.get("question", "").lower()
             ]
 
-            for index, item in enumerate(matching_sources[:2], 1):
+            valid_sources = [
+                item for item in matching_sources
+                if item.get("url")
+            ]
+
+            for index, item in enumerate(valid_sources[:2], 1):
 
                 source_id = f"{prefixes[section]}-{index}"
 
                 source_map[source_id] = {
                     "title": item.get("title"),
-                    "url": item.get("url"),
+                    "url": item["url"].strip(),
                     "source_quality": item.get("source_quality", "UNKNOWN")
                 }
 
@@ -65,8 +70,8 @@ Content:
 {item.get('content', '')[:1000]}
 """
 
-            if not matching_sources:
-                research_text += "No sources retrieved.\n"
+            if not valid_sources:
+                research_text += "No valid sources retrieved.\n"
 
         prompt = f"""
 You are a professional company research analyst.
@@ -127,11 +132,17 @@ RESEARCH SOURCES:
             output_dir = Path("outputs")
             output_dir.mkdir(exist_ok=True)
 
-            with open(output_dir / "company_report.json", "w", encoding="utf-8") as file:
+            report_path = output_dir / "company_report.json"
+
+            with open(report_path, "w", encoding="utf-8") as file:
                 json.dump(data, file, indent=4, ensure_ascii=False)
+
+            print("\nSource map saved:")
+            print(json.dumps(source_map, indent=4))
 
             return data["markdown_report"]
 
         except (json.JSONDecodeError, KeyError):
             raise ValueError("LLM did not return valid JSON. Please run again.")
+
 
