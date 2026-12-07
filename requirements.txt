@@ -1,0 +1,12 @@
+streamlit
+fastapi
+uvicorn
+langgraph
+langchain
+langchain-groq
+pydantic
+python-dotenv
+tavily-python
+firecrawl-py
+sqlalchemy
+pytest
